@@ -102,6 +102,37 @@ class RewardTest(parameterized.TestCase):
     )
     self.assertTrue(np.all(np.isfinite(values)))
 
+  @parameterized.product(
+      mode=("smooth", "c0", "c1", "c2"),
+      sigmoid=("gaussian", "linear"),
+      bounds=((2.5, float("inf")), (-float("inf"), 0.5)),
+      array_margin=(False, True),
+  )
+  def test_tolerance_with_infinite_bounds_has_finite_gradients(
+      self, mode, sigmoid, bounds, array_margin
+  ):
+    # An infinite bound used to reach softjax as an infinite comparison input,
+    # where the piecewise modes' unused polynomial branch makes NaN gradients.
+    # An array margin makes the linear sigmoid use the in-bounds comparison too.
+    margin = jp.array(1.25) if array_margin else 1.25
+
+    def fn(x):
+      with sj.default_mode(mode):
+        return reward.tolerance(
+            x, bounds=bounds, margin=margin, sigmoid=sigmoid,
+            softness=0.1, st_enable=True,
+        ).sum()
+
+    x = jp.array([-1.0, 0.0, 1.0, 3.0])
+    hard = reward.tolerance(x, bounds=bounds, margin=margin, sigmoid=sigmoid)
+    with sj.default_mode(mode):
+      values = reward.tolerance(
+          x, bounds=bounds, margin=margin, sigmoid=sigmoid,
+          softness=0.1, st_enable=True,
+      )
+    np.testing.assert_allclose(values, hard, rtol=1e-6, atol=1e-6)
+    self.assertTrue(np.all(np.isfinite(jax.grad(fn)(x))))
+
   @parameterized.parameters(*_SIGMOIDS)
   def test_sigmoids_are_finite_and_differentiable(self, sigmoid):
     def objective(x):

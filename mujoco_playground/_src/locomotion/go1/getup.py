@@ -233,6 +233,10 @@ class Getup(go1_base.Go1Env):
   def _get_termination(
       self, data: mjx.Data
   ) -> tuple[jax.Array, jax.Array]:
+    # Energy termination is off by default (an infinite threshold): then no
+    # state terminates, rather than comparing the energy against infinity.
+    if not np.isfinite(self._config.energy_termination_threshold):
+      return jp.zeros((), dtype=bool), jp.zeros(())
     energy = jp.sum(jp.abs(data.actuator_force * data.qvel[6:]))
     energy_termination = energy > self._config.energy_termination_threshold
     soft_energy = jp.sum(

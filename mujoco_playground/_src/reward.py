@@ -104,6 +104,26 @@ def _sigmoids(x, value_at_1, sigmoid, softness=0.0, st_enable=False):
     raise ValueError(f"Unknown sigmoid type {sigmoid!r}.")
 
 
+def _compare_to_bound(soft_fn, hard_fn, x, bound, softness, st_enable):
+  """``soft_fn(x, bound)``, with an infinite bound compared exactly.
+
+  Against an infinite bound the comparison is constant (``x >= -inf`` always
+  holds), so it is not built as a soft comparison: that would pass an infinite
+  input to softjax, whose piecewise modes then give NaN gradients.
+  """
+  if isinstance(bound, numbers.Real):
+    if math.isinf(bound):
+      return jp.asarray(hard_fn(x, bound), dtype=jp.result_type(x, float))
+    return soft_fn(x, bound, softness=softness, st_enable=st_enable)
+  finite = ~jp.isinf(bound)
+  safe = jp.where(finite, bound, 0.0)
+  return jp.where(
+      finite,
+      soft_fn(x, safe, softness=softness, st_enable=st_enable),
+      jp.asarray(hard_fn(x, bound), dtype=jp.result_type(x, float)),
+  )
+
+
 def tolerance(
     x: jp.ndarray,
     bounds: tuple[float, float] = (0.0, 0.0),
@@ -147,8 +167,12 @@ def tolerance(
     raise ValueError("`margin` must be non-negative.")
 
   in_bounds = sj.logical_and(
-      sj.greater_equal(x, lower, softness=softness, st_enable=st_enable),
-      sj.less_equal(x, upper, softness=softness, st_enable=st_enable),
+      _compare_to_bound(
+          sj.greater_equal, jp.greater_equal, x, lower, softness, st_enable
+      ),
+      _compare_to_bound(
+          sj.less_equal, jp.less_equal, x, upper, softness, st_enable
+      ),
   )
   if isinstance(margin, numbers.Real) and margin == 0:
     value = in_bounds
@@ -186,7 +210,7 @@ def tolerance(
     safe_upper = jp.where(jp.isinf(upper), x, upper)
     d = sj.div(
         sj.where(
-            sj.less(x, lower, softness=softness, st_enable=st_enable),
+            _compare_to_bound(sj.less, jp.less, x, lower, softness, st_enable),
             safe_lower - x,
             x - safe_upper,
         ),

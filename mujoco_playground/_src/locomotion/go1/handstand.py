@@ -254,6 +254,23 @@ class Handstand(go1_base.Go1Env):
         axis=0,
     )
 
+    invalid_state = jp.isnan(data.qpos).any() | jp.isnan(data.qvel).any()
+    done = fall_termination | contact_termination | invalid_state
+    soft_done = sj.logical_or(soft_fall_termination, soft_contact_termination)
+    # Energy termination is off by default (an infinite threshold), and then
+    # it is left out rather than compared against infinity.
+    if np.isfinite(self._config.energy_termination_threshold):
+      energy_termination, soft_energy_termination = self._energy_termination(
+          data
+      )
+      done = done | energy_termination
+      soft_done = sj.logical_or(soft_done, soft_energy_termination)
+    soft_done = jp.where(invalid_state, jp.ones_like(soft_done), soft_done)
+    return done, soft_done
+
+  def _energy_termination(
+      self, data: mjx.Data
+  ) -> tuple[jax.Array, jax.Array]:
     energy = jp.sum(jp.abs(data.actuator_force) * jp.abs(data.qvel[6:]))
     energy_termination = energy > self._config.energy_termination_threshold
     soft_energy = jp.sum(
@@ -274,20 +291,7 @@ class Handstand(go1_base.Go1Env):
         softness=self.reward_softness,
         st_enable=self.reward_st_enable,
     )
-
-    invalid_state = jp.isnan(data.qpos).any() | jp.isnan(data.qvel).any()
-    done = (
-        fall_termination
-        | contact_termination
-        | energy_termination
-        | invalid_state
-    )
-    soft_done = sj.logical_or(
-        sj.logical_or(soft_fall_termination, soft_contact_termination),
-        soft_energy_termination,
-    )
-    soft_done = jp.where(invalid_state, jp.ones_like(soft_done), soft_done)
-    return done, soft_done
+    return energy_termination, soft_energy_termination
 
   def _get_obs(
       self, data: mjx.Data, info: dict[str, Any]
