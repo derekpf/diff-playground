@@ -26,6 +26,15 @@
 
   <include file="sensor.xml"/>
 
+  <sensor>
+    <contact name="trunk_right_floor_found" geom1="trunk_right" geom2="floor" reduce="mindist" num="1" data="found"/>
+    <contact name="trunk_left_floor_found" geom1="trunk_left" geom2="floor" reduce="mindist" num="1" data="found"/>
+    <contact name="fl_uleg_collision_floor_found" geom1="fl_uleg_collision" geom2="floor" reduce="mindist" num="1" data="found"/>
+    <contact name="fr_uleg_collision_floor_found" geom1="fr_uleg_collision" geom2="floor" reduce="mindist" num="1" data="found"/>
+    <contact name="hl_uleg_collision_floor_found" geom1="hl_uleg_collision" geom2="floor" reduce="mindist" num="1" data="found"/>
+    <contact name="hr_uleg_collision_floor_found" geom1="hr_uleg_collision" geom2="floor" reduce="mindist" num="1" data="found"/>
+  </sensor>
+
   <keyframe>
     <key name="home" qpos="
     0 0 0.46

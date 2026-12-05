@@ -58,8 +58,8 @@
       <inertial pos="0.0063944 -9.81216e-05 0.000911379" mass="32.86" diaginertia="0.13144 0.13144 0.13144"/>
       <geom mesh="body_0" material="BlackAbs" class="visual"/>
       <geom mesh="body_1" material="wrap" class="visual"/>
-      <geom class="collision" quat="1 0 1 0" pos="0 -0.02 0" size="0.08 0.425" type="cylinder"/>
-      <geom class="collision" quat="1 0 1 0" pos="0 +0.02 0" size="0.08 0.425" type="cylinder"/>
+      <geom name="trunk_right" class="collision" quat="1 0 1 0" pos="0 -0.02 0" size="0.08 0.425" type="cylinder"/>
+      <geom name="trunk_left" class="collision" quat="1 0 1 0" pos="0 +0.02 0" size="0.08 0.425" type="cylinder"/>
       <site name="imu"/>
       <body name="fl_hip" pos="0.29785 0.055 0">
         <inertial pos="-0.00537435 0.0128418 9.87523e-05" quat="1 1 -1 1" mass="1.68"
@@ -71,7 +71,7 @@
           <joint name="fl_hy" axis="0 1 0" range="-0.898845 2.29511"/>
           <geom mesh="front_left_upper_leg_0" material="wrap" class="visual"/>
           <geom mesh="front_left_upper_leg_1" material="BlackAbs" class="visual"/>
-          <geom size="0.035" fromto="0 .01 0.03 0 .01 -0.3" class="collision"/>
+          <geom name="fl_uleg_collision" size="0.035" fromto="0 .01 0.03 0 .01 -0.3" class="collision"/>
           <body name="fl_lleg" pos="0.025 0 -0.32">
             <inertial pos="0.00225794 4.6076e-05 -0.180082" quat="1 0 0 1" mass="0.35"
               diaginertia="0.00405032 0.00399902 0.00014934"/>
@@ -94,7 +94,7 @@
           <joint name="fr_hy" axis="0 1 0" range="-0.898845 2.24363"/>
           <geom mesh="front_right_upper_leg_0" material="wrap" class="visual"/>
           <geom mesh="front_right_upper_leg_1" material="BlackAbs" class="visual"/>
-          <geom size="0.035" fromto="0 .01 0.03 0 .01 -0.3" class="collision"/>
+          <geom name="fr_uleg_collision" size="0.035" fromto="0 .01 0.03 0 .01 -0.3" class="collision"/>
           <body name="fr_lleg" pos="0.025 0 -0.32">
             <inertial pos="0.00225794 4.6076e-05 -0.180082" quat="1 0 0 1" mass="0.35"
               diaginertia="0.00405032 0.00399902 0.00014934"/>
@@ -117,7 +117,7 @@
           <joint name="hl_hy" axis="0 1 0" range="-0.898845 2.29511"/>
           <geom mesh="rear_left_upper_leg_0" material="wrap" class="visual"/>
           <geom mesh="rear_left_upper_leg_1" material="BlackAbs" class="visual"/>
-          <geom size="0.035" fromto="0 .01 0.03 0 .01 -0.3" class="collision"/>
+          <geom name="hl_uleg_collision" size="0.035" fromto="0 .01 0.03 0 .01 -0.3" class="collision"/>
           <body name="hl_lleg" pos="0.025 0 -0.32">
             <inertial pos="0.00225794 4.6076e-05 -0.180082" quat="1 0 0 1" mass="0.35"
               diaginertia="0.00405032 0.00399902 0.00014934"/>
@@ -140,7 +140,7 @@
           <joint name="hr_hy" axis="0 1 0" range="-0.898845 2.29511"/>
           <geom mesh="rear_right_upper_leg_0" material="wrap" class="visual"/>
           <geom mesh="rear_right_upper_leg_1" material="BlackAbs" class="visual"/>
-          <geom size="0.035" fromto="0 .01 0.03 0 .01 -0.3" class="collision"/>
+          <geom name="hr_uleg_collision" size="0.035" fromto="0 .01 0.03 0 .01 -0.3" class="collision"/>
           <body name="hr_lleg" pos="0.025 0 -0.32">
             <inertial pos="0.00225794 4.6076e-05 -0.180082" quat="1 0 0 1" mass="0.35"
               diaginertia="0.00405032 0.00399902 0.00014934"/>
@@ -192,5 +192,9 @@
     <framelinvel objtype="site" objname="FL" name="FL_global_linvel"/>
     <framelinvel objtype="site" objname="HR" name="HR_global_linvel"/>
     <framelinvel objtype="site" objname="HL" name="HL_global_linvel"/>
+    <framepos objtype="site" objname="FR" name="FR_pos" reftype="site" refname="imu"/>
+    <framepos objtype="site" objname="FL" name="FL_pos" reftype="site" refname="imu"/>
+    <framepos objtype="site" objname="HR" name="HR_pos" reftype="site" refname="imu"/>
+    <framepos objtype="site" objname="HL" name="HL_pos" reftype="site" refname="imu"/>
   </sensor>
 </mujoco>

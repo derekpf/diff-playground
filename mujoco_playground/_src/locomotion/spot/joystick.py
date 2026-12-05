@@ -121,6 +121,10 @@ class Joystick(spot_base.SpotEnv):
     self._feet_geom_id = np.array(
         [self._mj_model.geom(name).id for name in consts.FEET_GEOMS]
     )
+    self._fall_floor_sensor_adr = np.array([
+        self._mj_model.sensor_adr[self._mj_model.sensor(name).id]
+        for name in consts.FALL_FLOOR_SENSOR
+    ])
 
     foot_linvel_sensor_adr = []
     for site in consts.FEET_SITES:
@@ -320,13 +324,18 @@ class Joystick(spot_base.SpotEnv):
   def _get_termination(
       self, data: mjx.Data
   ) -> tuple[jax.Array, jax.Array]:
-    gravity_z = self.get_gravity(data)[-1]
-    fall_termination = gravity_z < 0.85
-    soft_fall_termination = sj.less(
-        gravity_z,
-        0.85,
-        softness=self.reward_softness,
-        st_enable=self.reward_st_enable,
+    # A fall ends the episode: the trunk or an upper leg of the full-collision
+    # model touches the floor (on its side, Spot rests on its upper legs).
+    fall_contact = data.sensordata[self._fall_floor_sensor_adr]
+    fall_termination = jp.any(fall_contact > 0.0)
+    soft_fall_termination = sj.any(
+        sj.greater(
+            fall_contact,
+            0.0,
+            softness=self.reward_softness,
+            st_enable=self.reward_st_enable,
+        ),
+        axis=0,
     )
     done = jp.where(
         self._config.early_termination,
