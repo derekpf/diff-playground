@@ -14,6 +14,8 @@
 # ==============================================================================
 """Project-wide softjax configuration."""
 
+import contextlib
+import contextvars
 import functools
 import numbers
 from typing import Final
@@ -22,10 +24,23 @@ import jax.numpy as _jp
 import softjax as _softjax
 
 _DEFAULT_SOFTNESS: Final[float] = 0.0
+# Mode of soft operations that don't pass one. Read when a function is traced,
+# so setting it around an env's step applies to that step's rewards.
+_DEFAULT_MODE = contextvars.ContextVar("softjax_default_mode", default="smooth")
+
+
+@contextlib.contextmanager
+def default_mode(mode: str):
+  """Uses ``mode`` for soft operations that don't pass one, inside the block."""
+  token = _DEFAULT_MODE.set(mode)
+  try:
+    yield
+  finally:
+    _DEFAULT_MODE.reset(token)
 
 
 def _with_softness(fn, softness_position):
-  """Adds the project default and maps zero softness to hard mode."""
+  """Adds the project defaults and maps zero softness to hard mode."""
 
   mode_position = softness_position + 1
 
@@ -38,13 +53,11 @@ def _with_softness(fn, softness_position):
         if len(args) > softness_position
         else kwargs.get("softness")
     )
-    if (
-        isinstance(softness, numbers.Real)
-        and softness == 0.0
-        and len(args) <= mode_position
-        and "mode" not in kwargs
-    ):
-      kwargs["mode"] = "hard"
+    if len(args) <= mode_position and "mode" not in kwargs:
+      if isinstance(softness, numbers.Real) and softness == 0.0:
+        kwargs["mode"] = "hard"
+      else:
+        kwargs["mode"] = _DEFAULT_MODE.get()
     return fn(*args, **kwargs)
 
   return wrapped
