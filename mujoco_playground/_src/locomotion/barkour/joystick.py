@@ -153,7 +153,9 @@ class Joystick(mjx_env.MjxEnv):
     # Menagerie's scene uses 1 solver iteration; 5 converges the contact solve
     # (see README "Solver iterations").
     self._mj_model.opt.iterations = 10
-    self._mjx_model = mjx.put_model(self._mj_model, impl=self._config.impl)
+    self._mjx_model = mjx_env.put_model(
+        self._mj_model, self._config.impl, spec=mj_spec
+    )
     self._post_init()
 
   def _post_init(self) -> None:

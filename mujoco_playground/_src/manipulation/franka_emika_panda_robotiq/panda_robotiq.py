@@ -80,7 +80,9 @@ class PandaRobotiqBase(mjx_env.MjxEnv):
 
 
     self._mj_model = mj_model
-    self._mjx_model = mjx.put_model(mj_model, impl=self._config.impl)
+    self._mjx_model = mjx_env.put_model(
+        mj_model, self._config.impl, xml=xml, assets=self._model_assets
+    )
 
   def _post_init(self, obj_name: str, keyframe: str):
     all_joints = ARM_JOINTS + FINGER_JOINTS

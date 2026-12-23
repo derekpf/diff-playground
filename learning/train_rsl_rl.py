@@ -57,7 +57,9 @@ _ENV_NAME = flags.DEFINE_string(
         f"{', '.join(mujoco_playground.registry.ALL_ENVS)}"
     ),
 )
-_IMPL = flags.DEFINE_enum("impl", "jax", ["jax", "warp"], "MJX implementation")
+_IMPL = flags.DEFINE_enum(
+    "impl", "jax", ["jax", "warp", "nabla"], "MJX implementation"
+)
 _PLAYGROUND_CONFIG_OVERRIDES = flags.DEFINE_string(
     "playground_config_overrides",
     None,

@@ -80,10 +80,16 @@ class PandaBase(mjx_env.MjxEnv):
     # The included mjx_scene.xml resolves to the Menagerie copy, which sets
     # 5 iterations; use the same solver iterations as the other envs.
     mj_model.opt.iterations = 10
+    self._modify_model(mj_model)
 
     self._mj_model = mj_model
-    self._mjx_model = mjx.put_model(mj_model, impl=self._config.impl)
+    self._mjx_model = mjx_env.put_model(
+        mj_model, self._config.impl, xml=xml, assets=self._model_assets
+    )
     self._action_scale = config.action_scale
+
+  def _modify_model(self, mj_model: mujoco.MjModel) -> None:
+    """Changes the env's model before it is put on the device."""
 
   def _post_init(self, obj_name: str, keyframe: str):
     all_joints = _ARM_JOINTS + _FINGER_JOINTS

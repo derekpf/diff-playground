@@ -110,15 +110,16 @@ class PandaPickCubeCartesian(pick.PandaPickCube):
     self._xml_path = xml_path.as_posix()
     self._model_assets = panda.get_assets()
 
+    xml = xml_path.read_text()
     mj_model = self.modify_model(
-        mujoco.MjModel.from_xml_string(
-            xml_path.read_text(), assets=self._model_assets
-        )
+        mujoco.MjModel.from_xml_string(xml, assets=self._model_assets)
     )
     mj_model.opt.timestep = config.sim_dt
 
     self._mj_model = mj_model
-    self._mjx_model = mjx.put_model(mj_model, impl=self._config.impl)
+    self._mjx_model = mjx_env.put_model(
+        mj_model, self._config.impl, xml=xml, assets=self._model_assets
+    )
 
     # Set gripper in sight of camera
     self._post_init(obj_name='box', keyframe='low_home')

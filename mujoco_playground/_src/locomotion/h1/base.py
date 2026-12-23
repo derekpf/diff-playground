@@ -47,8 +47,9 @@ class H1Env(mjx_env.MjxEnv):
     super().__init__(config, config_overrides)
 
     self._model_assets = get_assets()
+    xml = epath.Path(xml_path).read_text()
     self._mj_model = mujoco.MjModel.from_xml_string(
-        epath.Path(xml_path).read_text(), assets=self._model_assets
+        xml, assets=self._model_assets
     )
     self._mj_model.opt.timestep = self._config.sim_dt
 
@@ -57,7 +58,9 @@ class H1Env(mjx_env.MjxEnv):
     self._mj_model.vis.global_.offwidth = 3840
     self._mj_model.vis.global_.offheight = 2160
 
-    self._mjx_model = mjx.put_model(self._mj_model, impl=self._config.impl)
+    self._mjx_model = mjx_env.put_model(
+        self._mj_model, self._config.impl, xml=xml, assets=self._model_assets
+    )
     self._xml_path = xml_path
 
     # Contact sensor IDs.

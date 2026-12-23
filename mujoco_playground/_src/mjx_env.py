@@ -26,6 +26,7 @@ import jax
 from ml_collections import config_dict
 import mujoco
 from mujoco import mjx
+from mujoco.mjx.nabla import forward as mjx_nabla
 import numpy as np
 import tqdm
 
@@ -126,6 +127,29 @@ def update_assets(
       update_assets(assets, f, glob, recursive)
 
 
+def put_model(
+    mj_model: mujoco.MjModel,
+    impl: Optional[str] = None,
+    xml: Optional[str] = None,
+    assets: Optional[Dict[str, bytes]] = None,
+    spec: Optional[mujoco.MjSpec] = None,
+) -> mjx.Model:
+  """mjx.put_model, with the model's source for impl="nabla".
+
+  NablaEngine converts the model into its engine from the MjSpec it was
+  compiled from (mjx.put_model's spec): pass that spec, or the MJCF text and
+  assets the model was loaded from (MjModel.from_xml_string's). Changes made
+  to mj_model after loading carry over. Other impls ignore the source.
+  """
+  if impl is None or mjx.Impl(impl) != mjx.Impl.NABLA:
+    return mjx.put_model(mj_model, impl=impl)
+  if spec is None:
+    if xml is None:
+      raise ValueError('impl="nabla" needs the model\'s xml or spec.')
+    spec = mujoco.MjSpec.from_string(xml, include=assets, assets=assets)
+  return mjx.put_model(mj_model, impl=impl, spec=spec)
+
+
 def make_data(
     model: mujoco.MjModel,
     qpos: Optional[jax.Array] = None,
@@ -166,6 +190,10 @@ def step(
     action: jax.Array,
     n_substeps: int = 1,
 ) -> mjx.Data:
+  if model.impl == mjx.Impl.NABLA:
+    # NablaEngine takes the control step's substeps in one call.
+    return mjx_nabla.step(model, data.replace(ctrl=action), n_substeps)
+
   def single_step(data, _):
     data = data.replace(ctrl=action)
     data = mjx.step(model, data)

@@ -20,7 +20,7 @@ import jax
 import jax.numpy as jp
 from ml_collections import config_dict
 from mujoco import mjx
-import mujoco  # pylint: disable=unused-import
+import mujoco
 from mujoco.mjx._src import math
 from mujoco_playground._src import mjx_env
 from mujoco_playground._src import softjax as sj
@@ -73,10 +73,6 @@ class PandaOpenCabinet(panda.PandaBase):
     )
     super().__init__(xml_path, config, config_overrides)
 
-    # Enable hand base collision to shape learning
-    self.mj_model.geom("hand_capsule").conaffinity = 3
-    self._mjx_model = mjx.put_model(self.mj_model, impl=self._config.impl)
-
     self._post_init(obj_name="handle", keyframe="upright")
     self._barrier_geom = self._mj_model.geom("barrier").id
 
@@ -85,6 +81,10 @@ class PandaOpenCabinet(panda.PandaBase):
         self._mj_model.sensor(f"barrier_{geom}_found").id
         for geom in ["left_finger_pad", "right_finger_pad", "hand_capsule"]
     ]
+
+  def _modify_model(self, mj_model: mujoco.MjModel) -> None:
+    # Enable hand base collision to shape learning
+    mj_model.geom("hand_capsule").conaffinity = 3
 
   def reset(self, rng: jax.Array) -> State:
     """Resets the environment to an initial state."""

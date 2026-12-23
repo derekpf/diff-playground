@@ -29,8 +29,9 @@ dependencies = [
     "lxml",
     "mediapy",
     "ml_collections",
-    "mujoco>=3.10.0",
+    "mujoco==3.17.0",
     "mujoco-mjx",
+    "nablaengine",
     "softjax",
     "warp-lang>=1.14",
     "orbax-checkpoint>=0.11.22",
@@ -41,6 +42,7 @@ keywords = ["mjx", "mujoco", "sim2real", "reinforcement learning"]
 
 [tool.uv.sources]
 mujoco-mjx = { path = "extern/diff-mjx/mjx" }
+nablaengine = { path = "extern/NablaEngine_st" }
 
 [project.optional-dependencies]
 cuda = [

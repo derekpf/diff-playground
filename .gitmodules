@@ -1,3 +1,6 @@
 [submodule "extern/diff-mjx"]
 	path = extern/diff-mjx
 	url = https://github.com/derekpf/diff-mjx.git
+[submodule "extern/NablaEngine_st"]
+	path = extern/NablaEngine_st
+	url = git@github.com:derekpf/NablaEngine_st.git

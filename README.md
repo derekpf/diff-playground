@@ -155,6 +155,25 @@ uv --no-config run train-jax-ppo --env_name CartpoleBalance --impl warp
 uv --no-config run train-rsl-ppo --env_name CartpoleBalance --impl warp
 ```
 
+To run the locomotion and manipulation environments on
+[NablaEngine](https://github.com/derekpf/NablaEngine_st) (`extern/NablaEngine_st`),
+a CUDA physics engine with an analytic adjoint, pass `impl="nabla"`
+(`--impl nabla`, or `config_overrides={"impl": "nabla"}`). NablaEngine simulates
+the dynamics; MJX JAX computes every other `Data` field (sensors, contacts,
+kinematics) from the state it reaches, as `mjx.step` leaves them. Notes:
+
+- Each model is compiled into a CUDA library on first use (about 5 s to 2 min,
+  then cached in `~/.cache/nablaengine`). This needs a CUDA 12 toolkit whose
+  `nvcc` targets the GPU (12.8 or later for RTX 50 GPUs); set `NVCC` to choose one.
+- It runs on MuJoCo 3.17, the version NablaEngine targets.
+- The gradient is NablaEngine's analytic adjoint, which also differentiates
+  contact positions and frames; MJX's constraint cost smoothing and precontact
+  options are refused.
+- The engine is the model given to `put_model`: randomized (batched) models are
+  refused, and `qfrc_applied` and `eq_active` do not reach the dynamics.
+- Heightfields collide as in MuJoCo C, with one contact per terrain triangle a
+  foot touches; MuJoCo Warp keeps at most 4 per foot.
+
 ### Basic Tutorials
 | Colab | Description |
 |-------|-------------|
