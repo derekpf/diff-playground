@@ -167,8 +167,19 @@ kinematics) from the state it reaches, as `mjx.step` leaves them. Notes:
   `nvcc` targets the GPU (12.8 or later for RTX 50 GPUs); set `NVCC` to choose one.
 - It runs on MuJoCo 3.17, the version NablaEngine targets.
 - The gradient is NablaEngine's analytic adjoint, which also differentiates
-  contact positions and frames; MJX's constraint cost smoothing and precontact
-  options are refused.
+  contact positions and frames unless `opt.contact_stop_grad` is set.
+- `opt.*_softness`, `opt.precontact_solimp` and `opt.contact_grad_clip_wrt_med`
+  change only the gradient, which linearizes the softened rows at the hard
+  forward solution. Their first use compiles another library. The softnesses and
+  `precontact_solimp` can be traced arrays that change during training, and have
+  gradients. Set them with `opt.replace` on a Model the jitted function closes
+  over: the softness fields are static, so a Model holding arrays there can't be
+  an argument of a jitted function. Refused:
+  `refinement_iterations` with smoothing, and `precontact_solimp` with
+  heightfields.
+- The kernels' stacks are allocated outside JAX's memory pool. LEAP hand
+  gradients take about 4 GB on an RTX 5080, so leave room for them
+  (`XLA_PYTHON_CLIENT_MEM_FRACTION=0.65` on its 16 GB).
 - The engine is the model given to `put_model`: randomized (batched) models are
   refused, and `qfrc_applied` and `eq_active` do not reach the dynamics.
 - Heightfields collide as in MuJoCo C, with one contact per terrain triangle a
