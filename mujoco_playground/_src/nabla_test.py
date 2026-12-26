@@ -16,7 +16,9 @@ from mujoco import mjx
 import mujoco.mjx.nabla as mjxn
 from mujoco_playground._src import locomotion
 from mujoco_playground._src import manipulation
+from mujoco_playground._src import mjx_env
 from mujoco_playground._src import registry
+from mujoco_playground._src import wrapper
 import numpy as np
 
 if mjxn.NABLA_INSTALLED:
@@ -39,7 +41,8 @@ _PRECONTACT_SOLIMP = (0.9, 0.95, 0.02, 0.5, 2.0)
 
 def _states(env, worlds=16, steps=(0, 8, 40)):
   """Data of all worlds after these control steps, half of random actions (the
-  robots fall), half of none (they stand on, and hold, what they touch)."""
+  robots fall), half of none (they stand on, and hold, what they touch); with
+  random wrenches of a part of its weight on every body."""
   keys = jax.random.split(jax.random.PRNGKey(0), worlds)
   state = jax.jit(jax.vmap(env.reset))(keys)
   step = jax.jit(jax.vmap(env.step))
@@ -52,6 +55,10 @@ def _states(env, worlds=16, steps=(0, 8, 40)):
     action = jax.random.uniform(key, (worlds, env.action_size), minval=-1)
     state = step(state, random * action)
   kept = {f: jp.concatenate([k[f] for k in kept]) for f in fields}
+  size = env.mj_model.body_mass[:, None] * [3, 3, 3, 0.15, 0.15, 0.15]
+  kept["xfrc_applied"] = size * jax.random.normal(
+      jax.random.PRNGKey(0), (len(kept["qpos"]), *size.shape)
+  )
   data = mjx.make_data(env.mj_model, impl="nabla")
   return jax.vmap(lambda x: data.replace(**x))(kept)
 
@@ -85,6 +92,56 @@ class NablaTest(parameterized.TestCase):
     self.assertEqual(obs_shape, env.observation_size)
     for x in (final.data.qpos, final.reward, grad, *jax.tree.leaves(final.obs)):
       self.assertTrue(jp.isfinite(x).all())
+    self.assertTrue((jp.abs(grad).max(axis=(0, 2)) > 0).all())  # each world
+
+  def test_training(self) -> None:
+    """The training wrappers in a scan, which the softened options change only
+    the gradient of; a control step's substeps are C's."""
+    env = registry.load(
+        "Go1JoystickFlatTerrain", config_overrides={"impl": "nabla"}
+    )
+    model, m = env.mjx_model, env.mj_model
+    keys = jax.random.split(jax.random.PRNGKey(0), 8)
+    actions = 0.3 * jax.random.normal(
+        jax.random.PRNGKey(1), (4, 8, env.action_size)
+    )
+    softness = ("stickslip", "liftoff", "limit", "frictionloss")
+    softened = model.opt.replace(
+        **{f"{name}_softness": 0.05 for name in softness},
+        precontact_solimp=jp.array(_PRECONTACT_SOLIMP),
+        collision_grad_clip_wrt_med=5.0,
+    )
+    qpos, grads = [], []
+    for opt in (model.opt, softened):
+      env._mjx_model = model.replace(opt=opt)  # pylint: disable=protected-access
+      wrapped = wrapper.wrap_for_brax_training(env, episode_length=3)
+      state = jax.jit(wrapped.reset)(keys)
+
+      def loss(actions, state, wrapped=wrapped):
+        def step(s, a):
+          s = wrapped.step(s, a)
+          return s, (s.reward, s.data.qpos)
+
+        _, (reward, qpos) = jax.lax.scan(step, state, actions)
+        return reward.sum(), qpos
+
+      grad, q = jax.jit(jax.grad(loss, has_aux=True))(actions, state)
+      self.assertTrue(jp.isfinite(grad).all())
+      qpos.append(q)
+      grads.append(grad)
+    np.testing.assert_array_equal(*qpos)
+    self.assertGreater(jp.abs(grads[0] - grads[1]).max(), 0)
+
+    d = mujoco.MjData(m)
+    data = jax.tree.map(lambda x: x[0], state.data)
+    d.qpos[:], d.qvel[:], d.ctrl[:] = data.qpos, data.qvel, data.qpos[7:] + 0.05
+    data = jax.jit(mjx_env.step, static_argnums=3)(
+        model, data, jp.array(d.ctrl), env.n_substeps
+    )
+    for _ in range(env.n_substeps):
+      mujoco.mj_step(m, d)
+    np.testing.assert_allclose(data.qpos, d.qpos, atol=1e-5)
+    np.testing.assert_allclose(data.qvel, d.qvel, atol=2e-3)
 
   def _check_contacts(self, ref, dx, rows, width=0.0):
     """Contacts, or precontact rows, are at the exact distance of the geoms."""
@@ -122,6 +179,10 @@ class NablaTest(parameterized.TestCase):
     self.assertTrue(jp.isfinite(dx.qpos).all() and jp.isfinite(dx.qvel).all())
     new, rows, tape = ref.forward(*ref.inputs(dx))
     self._check_contacts(ref, dx, rows)
+    # (in the order of the pairs, not of the lanes that found them, which can
+    # change from run to run and with it the rounding)
+    for r in rows:
+      np.testing.assert_array_equal(r.pair, np.sort(r.pair))
     if ref.build["terrain"] is None:  # (it takes no precontact rows)
       pre = ref.precontact(tape, ref.inputs(dx)[-1], _PRECONTACT_SOLIMP)
       self._check_contacts(ref, dx, pre, width=_PRECONTACT_SOLIMP[2])
@@ -132,14 +193,15 @@ class NablaTest(parameterized.TestCase):
     scale = np.abs(want - dx.qvel).max(axis=1, keepdims=True) + 0.2
     self.assertLess((np.abs(new - want) / scale).max(), 1e-3)
 
-    # where the environment's model has the same contacts, none of them only by
-    # rounding, the sensors and the gradients of both are those of its C step
+    # where that is also C's step from its own contacts (its box-box routine can
+    # place them some um apart, and their derivatives a few percent), none only
+    # by rounding, the sensors and the gradients are those of the latter
     def c_step(w):
       d = ref.model_data(dx, w)
       mujoco.mj_step(ref.m, d)
       at_margin = np.abs(d.contact.dist - d.contact.includemargin) < 1e-6
-      error = np.abs(new[w] - d.qvel) / scale[w]
-      return error.max() < 1e-4 and not at_margin.any(), d.sensordata
+      error = np.abs(want[w] - d.qvel) / scale[w]
+      return error.max() < 2e-5 and not at_margin.any(), d.sensordata
 
     same, sensors = zip(*self._map(c_step, n))
     same, sensors = np.flatnonzero(same), np.array(sensors)

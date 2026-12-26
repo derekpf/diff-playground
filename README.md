@@ -170,8 +170,9 @@ the dynamics, contacts included; MJX JAX computes the other `Data` fields
   contact positions and frames unless `opt.contact_stop_grad` is set.
 - `Data` holds the engine's contacts and their forces (`mjx._src.support`'s
   `contact_force`), but no constraint rows (`nefc` is 0). Of the contacts only
-  what sensors read has a gradient, that of the hard step. Sensors of contact
-  forces need the pyramidal cone and `condim` 3 at most.
+  what sensors read has a gradient, that of the hard step. The friction cone is
+  pyramidal, without rolling friction (`condim` 6), and sensors of contact
+  forces need `condim` 3 at most.
 - `opt.stickslip_softness`, `opt.liftoff_softness`, `opt.limit_softness`,
   `opt.frictionloss_softness`, `opt.precontact_solimp` and
   `opt.collision_grad_clip_wrt_med` change only the gradient, which linearizes

@@ -139,6 +139,31 @@ MUTANTS: dict[str, Mutant] = {
         "('condim', 'priority')",
         _bridge("changed_model"),
     ),
+    "contacts-in-order-of-arrival": Mutant(
+        _ENGINE + "forest_engine/step.py",
+        "#if !HAS_TERRAIN  // (a terrain build sorts",
+        "#if HAS_DEFER  // (a terrain build sorts",
+        _task("Go1Getup"),
+    ),
+    "moved-spring-length": Mutant(
+        _BRIDGE + "io.py",
+        "st.springlength = m.tendon_lengthspring[st.id]",
+        "pass",
+        _bridge("changed_model"),
+        past=False,
+    ),
+    "lost-mesh-change": Mutant(
+        _ENGINE + "model/fields.py",
+        'for p in ("mesh_vert", "mesh_graph", "mesh_poly")',
+        "for p in ()",
+        _bridge("changed_model"),
+    ),
+    "mocap-tendon-at-the-origin": Mutant(
+        _BRIDGE + "io.py",
+        "any(_mocap_id(m, b) >= 0 for b in bodies)",
+        "not bodies",
+        _bridge("mocap_forms"),
+    ),
     "contact-sensors-at-no-stage": Mutant(
         _SENSOR,
         "  stage_acc |= m.sensor_type == SensorType.CONTACT\n",
@@ -209,8 +234,8 @@ MUTANTS: dict[str, Mutant] = {
     ),
     "precontact-half-width": Mutant(
         _ENGINE + "forest_engine/precontact.py",
-        "s.pos[c] >= -width;",
-        "s.pos[c] >= -0.5f * width;",
+        "(all || s.pos[c] >= -width)",
+        "(all || s.pos[c] >= -0.5f * width)",
         ("contact_test.py", "RoundTest"),
         past=False,
     ),
