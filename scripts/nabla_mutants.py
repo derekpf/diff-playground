@@ -1,0 +1,288 @@
+"""Checks that the Nabla tests catch errors: puts known ones back, one by one.
+
+Each mutant is a copy of the NablaEngine and MJX sources with one change: an
+error that was once found and fixed, or a plausible slip in the physics. The
+tests named with it must fail on the copy; the sources stay as they are. A
+mutant that the tests pass is an error they would miss.
+
+  python scripts/nabla_mutants.py [--jobs 2] [--out DIR] [NAME ...]
+"""
+
+import argparse
+import concurrent.futures
+import dataclasses
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+ENGINE = ROOT / "extern/NablaEngine_st/src/nablaengine"
+MJX = ROOT / "extern/diff-mjx/mjx/mujoco/mjx"
+
+
+@dataclasses.dataclass(frozen=True)
+class Mutant:
+  """One change of the sources, and the tests that must notice it.
+
+  Attributes:
+    file: the source it changes, under nablaengine/ or mjx/
+    old: the text to replace, all its occurrences
+    new: its replacement
+    tests: arguments of the test run: a test file under mjx/nabla or the
+      playground's, then the names of its tests
+    past: whether it was once in the sources (else it is made up)
+  """
+
+  file: str
+  old: str
+  new: str
+  tests: tuple[str, ...]
+  past: bool = True
+
+
+_ENGINE = "nablaengine/"
+_FORWARD = "nablaengine/g1_engine/step.py"
+_CONTACT_VJP = "nablaengine/g1_engine/adjoint_contact.py"
+_BRIDGE = "mjx/nabla/"
+
+
+def _task(name: str) -> tuple[str, ...]:
+  return ("nabla_test.py", f"NablaTest.test_physics_{name}")
+
+
+def _bridge(*names: str) -> tuple[str, ...]:
+  return ("forward_test.py", *(f"NablaTest.test_{n}" for n in names))
+
+
+MUTANTS: dict[str, Mutant] = {
+    # Errors that were in the sources.
+    "library-of-another-model": Mutant(
+        _ENGINE + "jax_ffi.py",
+        "ident = json.dumps([text, chash,",
+        "ident = json.dumps([chash,",
+        _bridge("engine_options"),
+    ),
+    "parallel-capsules": Mutant(
+        _ENGINE + "forest_engine/step.py",
+        """  if (capcap_parallel(c)) { *x1 = e ? -1.f : 1.f; *f1 = false; }
+  else {
+    float t[3];
+    cross_rn(c.a2, c.dif, t);
+    *f1 = capcap_clamp(dot3_rn(t, c.w) / c.det, x1);
+  }
+  *f2 = capcap_clamp(RFMA(-c.mb, *x1, c.v) / c.mc, x2);
+""",
+        """  const float det = RFMA(c.ma, c.mc, -RMUL(c.mb, c.mb));
+  *f1 = capcap_clamp(RFMA(c.mc, c.u, -RMUL(c.mb, c.v)) / det, x1);
+  *f2 = capcap_clamp(RFMA(c.ma, c.v, -RMUL(c.mb, c.u)) / det, x2);
+""",
+        ("contact_test.py", "RoundTest"),
+    ),
+    "deep-capsule-on-terrain-edge": Mutant(
+        _FORWARD,
+        "    if (dot3_rn(be, be) > 0.f) {\n",
+        "    type = HF_DEEP;\n    if (false) {\n",
+        ("contact_test.py", "HeightfieldTest"),
+    ),
+    "box-contact-beside-the-box": Mutant(
+        _FORWARD,
+        "if (!hf_box_touches(P, F, A, sz, n, best, q, support)) {",
+        "if (false) {",
+        ("contact_test.py", "HeightfieldTest"),
+    ),
+    "terrain-floor-of-another-element": Mutant(
+        _FORWARD,
+        "if (e != c_telem[t]) continue;",
+        "",
+        _bridge("heightfield_models"),
+    ),
+    "terrain-edge-gradient-held": Mutant(
+        _CONTACT_VJP,
+        "bool edge = con.type >= HF_EDGE,",
+        "bool edge = false,",
+        _bridge("heightfield_grad"),
+    ),
+    "bodies-after-the-32nd": Mutant(
+        _ENGINE + "forest_engine/dist_device.py",
+        "for (int b = lane; b < NB; b += 32) {",
+        "for (int b = lane; b < NB; b += NB) {",
+        _bridge("many_bodies"),
+    ),
+    "mesh-in-softened-adjoint": Mutant(
+        _ENGINE + "forest_engine/soft_adjoint.py",
+        '"&mvid" in call',
+        "False",
+        _bridge("zero_softness"),
+    ),
+    "linkage-weights": Mutant(
+        _ENGINE + "envs/convert.py",
+        'if invweight == "geom" and _connect_invweights(m0, m, spec):',
+        "if False:",
+        _task("PandaRobotiqPushCube"),
+    ),
+    "batched-model-ignored": Mutant(
+        _BRIDGE + "forward.py",
+        "if any(jax.tree.leaves(in_batched[1])):",
+        "if False:",
+        _bridge("refuses_batched_model"),
+    ),
+    "lost-model-change": Mutant(
+        _BRIDGE + "io.py",
+        "('contype', 'conaffinity', 'condim', 'priority')",
+        "('condim', 'priority')",
+        _bridge("changed_model"),
+    ),
+    # Made up: a term dropped, a sign, a bound.
+    "damping-gradient-dropped": Mutant(
+        _ENGINE + "forest_engine/adjoint.py",
+        "    s.Pv[i] += c_damp[i] * s.lam[i];\n",
+        "",
+        _task("Go1Getup"),
+        past=False,
+    ),
+    "limit-impedance-gradient-dropped": Mutant(
+        _ENGINE + "forest_engine/adjoint_contact.py",
+        "*Pphi = lam * (dD * x + D * (k * (imp + dimp * pos)));",
+        "*Pphi = lam * (D * (k * (imp + dimp * pos)));",
+        _bridge("many_bodies"),
+        past=False,
+    ),
+    "terrain-capsule-point-held": Mutant(
+        _CONTACT_VJP,
+        "slides = gt == 2 && con.t > 0.f && con.t < 1.f;",
+        "slides = false;",
+        _bridge("heightfield_grad"),
+        past=False,
+    ),
+    "one-contact-of-parallel-capsules": Mutant(
+        _ENGINE + "forest_engine/step.py",
+        "const int ends = capcap_parallel(cc) ? 2 : 1;",
+        "const int ends = 1;",
+        ("contact_test.py", "RoundTest.test_contacts"),
+        past=False,
+    ),
+    "contact-curvature-dropped": Mutant(
+        _ENGINE + "forest_engine/adjoint_contact.py",
+        "vb[k] = n[k] * dt + kap * (nt[k] - n[k] * nn);",
+        "vb[k] = n[k] * dt;",
+        ("contact_test.py", "RoundTest"),
+        past=False,
+    ),
+    "friction-gradient-1-percent": Mutant(
+        _ENGINE + "forest_engine/adjoint.py",
+        "const float mu = PFOOT(pair) ? s.fric : PMU(pair);",
+        "const float mu = 1.01f * (PFOOT(pair) ? s.fric : PMU(pair));",
+        _task("Go1JoystickFlatTerrain"),
+        past=False,
+    ),
+    "capsule-parameter-sign": Mutant(
+        _ENGINE + "forest_engine/step.py",
+        "*f2 = capcap_clamp(RFMA(-c.mb, *x1, c.v) / c.mc, x2);",
+        "*f2 = capcap_clamp(RFMA(c.mb, *x1, c.v) / c.mc, x2);",
+        _task("G1JoystickFlatTerrain"),
+        past=False,
+    ),
+    "precontact-half-width": Mutant(
+        _ENGINE + "forest_engine/precontact.py",
+        "s.pos[c] >= -width;",
+        "s.pos[c] >= -0.5f * width;",
+        ("contact_test.py", "RoundTest"),
+        past=False,
+    ),
+    "convex-contacts-1-mm-late": Mutant(
+        _ENGINE + "forest_engine/step.py",
+        "for (int i = 0; i < o.n; i++) add_contact(",
+        "for (int i = 0; i < o.n; i++) if (o.dist[i] < -1e-3f) add_contact(",
+        _task("LeapCubeReorient"),
+        past=False,
+    ),
+    "mocap-orientation-ignored": Mutant(
+        _BRIDGE + "forward.py",
+        "pose = jp.concatenate([d.mocap_pos[ids], d.mocap_quat[ids]], axis=1)",
+        "pose = jp.concatenate("
+        "[d.mocap_pos[ids], jp.eye(4)[:1].repeat(len(ids), 0)], axis=1)",
+        _bridge("mocap_contacts"),
+        past=False,
+    ),
+}
+
+
+def overlay(directory: pathlib.Path) -> pathlib.Path:
+  """A directory for PYTHONPATH with copies of the two source trees."""
+  shutil.rmtree(directory, ignore_errors=True)
+  skip = shutil.ignore_patterns("__pycache__")
+  shutil.copytree(ENGINE, directory / "nablaengine", ignore=skip)
+  installed = pathlib.Path(sysconfig.get_paths()["purelib"]) / "mujoco"
+  (directory / "mujoco").mkdir()
+  for entry in installed.iterdir():
+    if entry.name not in ("mjx", "__pycache__"):
+      (directory / "mujoco" / entry.name).symlink_to(entry)
+  shutil.copytree(MJX, directory / "mujoco/mjx", ignore=skip)
+  return directory
+
+
+def command(directory: pathlib.Path, tests: tuple[str, ...]) -> list[str]:
+  if tests[0] == "nabla_test.py":
+    return [sys.executable, "-m", "mujoco_playground._src.nabla_test", *tests[1:]]
+  file = directory / "mujoco/mjx/nabla" / tests[0]
+  return [sys.executable, str(file), *tests[1:]]
+
+
+def run(directory: pathlib.Path, tests: tuple[str, ...], log: pathlib.Path):
+  env = dict(
+      os.environ, PYTHONPATH=str(directory),
+      XLA_PYTHON_CLIENT_PREALLOCATE="false",
+      DK_CACHE_DIR=str(directory / "cache"),
+  )
+  with open(log, "w", encoding="utf-8") as f:
+    return subprocess.run(
+        command(directory, tests), cwd=ROOT, env=env, stdout=f, stderr=f,
+        check=False,
+    ).returncode
+
+
+def check(name: str, out: pathlib.Path) -> bool:
+  """Whether the tests fail on the mutant, as they should."""
+  mutant = MUTANTS[name]
+  directory = overlay(out / name)
+  package, _, file = mutant.file.partition("/")
+  path = directory / ("nablaengine" if package == "nablaengine" else "mujoco/mjx") / file
+  source = path.read_text(encoding="utf-8")
+  if mutant.old not in source:
+    raise ValueError(f"{name}: its text is no longer in {mutant.file}")
+  path.write_text(source.replace(mutant.old, mutant.new), encoding="utf-8")
+  start, log = time.time(), out / f"{name}.log"
+  caught = run(directory, mutant.tests, log) != 0
+  text = log.read_text(encoding="utf-8")
+  # (a test that ran and failed, not one that could not start)
+  ran = "\nFAILED (" in text or "\nOK" in text
+  verdict = "caught" if caught and ran else "MISSED" if ran else "DID NOT RUN"
+  print(f"{verdict:12s}{name} ({time.time() - start:.0f} s)", flush=True)
+  shutil.rmtree(directory)
+  return caught and ran
+
+
+def main():
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("names", nargs="*", help="mutants (default: all)")
+  parser.add_argument("--jobs", type=int, default=2)
+  parser.add_argument("--out", type=pathlib.Path, help="keeps the logs here")
+  args = parser.parse_args()
+  names = args.names or list(MUTANTS)
+  out = args.out or pathlib.Path(tempfile.mkdtemp(prefix="nabla_mutants_"))
+  out.mkdir(parents=True, exist_ok=True)
+  out = out.resolve()
+  print(f"logs: {out}")
+  with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+    caught = list(pool.map(lambda n: check(n, out), names))
+  print(f"{sum(caught)} of {len(names)} caught")
+  return 0 if all(caught) else 1
+
+
+if __name__ == "__main__":
+  sys.exit(main())

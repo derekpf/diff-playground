@@ -168,7 +168,7 @@ kinematics) from the state it reaches, as `mjx.step` leaves them. Notes:
 - It runs on MuJoCo 3.17, the version NablaEngine targets.
 - The gradient is NablaEngine's analytic adjoint, which also differentiates
   contact positions and frames unless `opt.contact_stop_grad` is set.
-- `opt.*_softness`, `opt.precontact_solimp` and `opt.contact_grad_clip_wrt_med`
+- `opt.*_softness`, `opt.precontact_solimp` and `opt.collision_grad_clip_wrt_med`
   change only the gradient, which linearizes the softened rows at the hard
   forward solution. Their first use compiles another library. The softnesses and
   `precontact_solimp` can be traced arrays that change during training, and have
@@ -178,12 +178,23 @@ kinematics) from the state it reaches, as `mjx.step` leaves them. Notes:
   `refinement_iterations` with smoothing, and `precontact_solimp` with
   heightfields.
 - The kernels' stacks are allocated outside JAX's memory pool. LEAP hand
-  gradients take about 4 GB on an RTX 5080, so leave room for them
-  (`XLA_PYTHON_CLIENT_MEM_FRACTION=0.65` on its 16 GB).
+  gradients take about 1.6 GB on an RTX 5080, so leave room for them
+  (`XLA_PYTHON_CLIENT_MEM_FRACTION=0.85` on its 16 GB).
 - The engine is the model given to `put_model`: randomized (batched) models are
   refused, and `qfrc_applied` and `eq_active` do not reach the dynamics.
 - Heightfields collide as in MuJoCo C, with one contact per terrain triangle a
   foot touches; MuJoCo Warp keeps at most 4 per foot.
+
+Its tests need a CUDA GPU. They judge contacts by exact geometry and steps and
+gradients by MuJoCo C in float64:
+
+```bash
+D=extern/diff-mjx/mjx/mujoco/mjx/nabla
+python $D/contact_test.py   # every pair of shapes, and terrain, in random poses
+python $D/forward_test.py   # MJX: transformations, options, refusals
+python -m mujoco_playground._src.nabla_test  # every environment (about 20 min)
+python scripts/nabla_mutants.py  # puts past errors back: each must fail a test
+```
 
 ### Basic Tutorials
 | Colab | Description |

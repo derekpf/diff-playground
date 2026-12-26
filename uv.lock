@@ -2346,7 +2346,7 @@ requires-dist = [
     { name = "isort", marker = "extra == 'dev'" },
     { name = "jax" },
     { name = "jaxlib" },
-    { name = "mujoco", specifier = ">=3.10.0" },
+    { name = "mujoco", specifier = "==3.17.0" },
     { name = "nablaengine", marker = "extra == 'nabla'" },
     { name = "pyink", marker = "extra == 'dev'" },
     { name = "scipy" },
