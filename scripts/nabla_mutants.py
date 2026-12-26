@@ -16,9 +16,10 @@ import pathlib
 import shutil
 import subprocess
 import sys
-import sysconfig
 import tempfile
 import time
+
+import mujoco
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "extern/NablaEngine_st/src/nablaengine"
@@ -248,6 +249,12 @@ MUTANTS: dict[str, Mutant] = {
         _bridge("contact_sensors"),
         past=False,
     ),
+    "library-of-another-thread": Mutant(
+        _BRIDGE + "io.py",
+        "_LOCK = threading.RLock()",
+        "_LOCK = contextlib.nullcontext()",
+        _bridge("threads"),
+    ),
     "constraint-force-sign": Mutant(
         _BRIDGE + "forward.py",
         "support.mul_m(m, d, d.qacc) - d.qfrc_smooth",
@@ -259,11 +266,10 @@ MUTANTS: dict[str, Mutant] = {
 
 
 def overlay(directory: pathlib.Path) -> pathlib.Path:
-  """A directory for PYTHONPATH with copies of the two source trees."""
-  shutil.rmtree(directory, ignore_errors=True)
+  """Fills directory, for PYTHONPATH, with copies of the two source trees."""
   skip = shutil.ignore_patterns("__pycache__")
   shutil.copytree(ENGINE, directory / "nablaengine", ignore=skip)
-  installed = pathlib.Path(sysconfig.get_paths()["purelib"]) / "mujoco"
+  installed = pathlib.Path(mujoco.__file__).parent
   (directory / "mujoco").mkdir()
   for entry in installed.iterdir():
     if entry.name not in ("mjx", "__pycache__"):
@@ -280,8 +286,9 @@ def command(directory: pathlib.Path, tests: tuple[str, ...]) -> list[str]:
 
 
 def run(directory: pathlib.Path, tests: tuple[str, ...], log: pathlib.Path):
+  path = [str(directory), *filter(None, [os.environ.get("PYTHONPATH")])]
   env = dict(
-      os.environ, PYTHONPATH=str(directory),
+      os.environ, PYTHONPATH=os.pathsep.join(path),
       XLA_PYTHON_CLIENT_PREALLOCATE="false",
       DK_CACHE_DIR=str(directory / "cache"),
   )
@@ -294,22 +301,22 @@ def run(directory: pathlib.Path, tests: tuple[str, ...], log: pathlib.Path):
 
 def check(name: str, out: pathlib.Path) -> bool:
   """Whether the tests fail on the mutant, as they should."""
-  mutant = MUTANTS[name]
-  directory = overlay(out / name)
+  mutant, start, log = MUTANTS[name], time.time(), out / f"{name}.log"
   package, _, file = mutant.file.partition("/")
-  path = directory / ("nablaengine" if package == "nablaengine" else "mujoco/mjx") / file
-  source = path.read_text(encoding="utf-8")
-  if mutant.old not in source:
-    raise ValueError(f"{name}: its text is no longer in {mutant.file}")
-  path.write_text(source.replace(mutant.old, mutant.new), encoding="utf-8")
-  start, log = time.time(), out / f"{name}.log"
-  caught = run(directory, mutant.tests, log) != 0
+  tree = "nablaengine" if package == "nablaengine" else "mujoco/mjx"
+  with tempfile.TemporaryDirectory(prefix=name, dir=out) as directory:
+    directory = overlay(pathlib.Path(directory))
+    path = directory / tree / file
+    source = path.read_text(encoding="utf-8")
+    if source.count(mutant.old) != 1:
+      raise ValueError(f"{name}: its text is not once in {mutant.file}")
+    path.write_text(source.replace(mutant.old, mutant.new), encoding="utf-8")
+    caught = run(directory, mutant.tests, log) != 0
   text = log.read_text(encoding="utf-8")
   # (a test that ran and failed, not one that could not start)
   ran = "\nFAILED (" in text or "\nOK" in text
   verdict = "caught" if caught and ran else "MISSED" if ran else "DID NOT RUN"
   print(f"{verdict:12s}{name} ({time.time() - start:.0f} s)", flush=True)
-  shutil.rmtree(directory)
   return caught and ran
 
 

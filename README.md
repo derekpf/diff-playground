@@ -172,15 +172,17 @@ the dynamics, contacts included; MJX JAX computes the other `Data` fields
   `contact_force`), but no constraint rows (`nefc` is 0). Of the contacts only
   what sensors read has a gradient, that of the hard step. Sensors of contact
   forces need the pyramidal cone and `condim` 3 at most.
-- `opt.*_softness`, `opt.precontact_solimp` and `opt.collision_grad_clip_wrt_med`
-  change only the gradient, which linearizes the softened rows at the hard
-  forward solution. Their first use compiles another library. The softnesses and
-  `precontact_solimp` can be traced arrays that change during training, and have
-  gradients. Set them with `opt.replace` on a Model the jitted function closes
-  over: the softness fields are static, so a Model holding arrays there can't be
-  an argument of a jitted function. Refused:
-  `refinement_iterations` with smoothing, and `precontact_solimp` with
-  heightfields.
+- `opt.stickslip_softness`, `opt.liftoff_softness`, `opt.limit_softness`,
+  `opt.frictionloss_softness`, `opt.precontact_solimp` and
+  `opt.collision_grad_clip_wrt_med` change only the gradient, which linearizes
+  the softened rows at the hard forward solution. Their first use compiles
+  another library. These softnesses and `precontact_solimp` can be traced arrays
+  that change during training, and have gradients. Set them with `opt.replace` on
+  a Model the jitted function closes over: the softness fields are static, so a
+  Model holding arrays there can't be an argument of a jitted function.
+  (`opt.sensor_softness` is another option, a constant that softens the sensors
+  themselves.) Refused: `refinement_iterations` with smoothing, and
+  `precontact_solimp` with heightfields.
 - The kernels' stacks are allocated outside JAX's memory pool. LEAP hand
   gradients take about 1.6 GB on an RTX 5080, so leave room for them
   (`XLA_PYTHON_CLIENT_MEM_FRACTION=0.85` on its 16 GB).
