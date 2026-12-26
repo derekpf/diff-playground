@@ -49,6 +49,7 @@ _ENGINE = "nablaengine/"
 _FORWARD = "nablaengine/g1_engine/step.py"
 _CONTACT_VJP = "nablaengine/g1_engine/adjoint_contact.py"
 _BRIDGE = "mjx/nabla/"
+_SENSOR = "mjx/_src/sensor.py"
 
 
 def _task(name: str) -> tuple[str, ...]:
@@ -137,6 +138,24 @@ MUTANTS: dict[str, Mutant] = {
         "('condim', 'priority')",
         _bridge("changed_model"),
     ),
+    "contact-sensors-at-no-stage": Mutant(
+        _SENSOR,
+        "  stage_acc |= m.sensor_type == SensorType.CONTACT\n",
+        "",
+        _task("Go1JoystickFlatTerrain"),
+    ),
+    "contact-sensor-sign": Mutant(
+        _SENSOR,
+        """          else:  # geom1; geom1, geom2
+            is_flip = (geomid1[cid] == np.repeat(sensorid1, num))[:, None]
+""",
+        """          elif reftype == ObjType.UNKNOWN:
+            is_flip = (geomid1[cid] == np.repeat(sensorid1, num))[:, None]
+          else:
+            is_flip = np.repeat(sensorid1 > sensorid2, num)[:, None]
+""",
+        _bridge("contact_sensors"),
+    ),
     # Made up: a term dropped, a sign, a bound.
     "damping-gradient-dropped": Mutant(
         _ENGINE + "forest_engine/adjoint.py",
@@ -207,6 +226,33 @@ MUTANTS: dict[str, Mutant] = {
         "pose = jp.concatenate("
         "[d.mocap_pos[ids], jp.eye(4)[:1].repeat(len(ids), 0)], axis=1)",
         _bridge("mocap_contacts"),
+        past=False,
+    ),
+    "quaternion-length-ignored": Mutant(
+        _BRIDGE + "forward.py",
+        "qpos = _unit_quats(m, d.qpos)",
+        "qpos = d.qpos",
+        _bridge("contact_sensors"),
+    ),
+    "contact-force-gradient-dropped": Mutant(
+        _BRIDGE + "forward.py",
+        "if not eng.info['contact_grad']:",
+        "if True:",
+        _bridge("contact_sensors"),
+        past=False,
+    ),
+    "contact-geoms-swapped": Mutant(
+        _BRIDGE + "io.py",
+        "np.argsort(me.geom_type[geom], axis=1, kind='stable')",
+        "np.argsort(-me.geom_type[geom], axis=1, kind='stable')",
+        _bridge("contact_sensors"),
+        past=False,
+    ),
+    "constraint-force-sign": Mutant(
+        _BRIDGE + "forward.py",
+        "support.mul_m(m, d, d.qacc) - d.qfrc_smooth",
+        "d.qfrc_smooth - support.mul_m(m, d, d.qacc)",
+        _bridge("contact_sensors"),
         past=False,
     ),
 }

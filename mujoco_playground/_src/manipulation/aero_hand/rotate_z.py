@@ -118,6 +118,7 @@ class CubeRotateZAxis(aero_hand_base.AeroHandEnv):
         qvel=qvel,
         ctrl=self._default_tendon,  # Change: only use the control tendons
         mocap_pos=jp.array([-100, -100, -100]),  # Hide goal for this task.
+        impl=self.mjx_model.impl.value,
     )
 
     info = {

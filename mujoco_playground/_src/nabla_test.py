@@ -5,6 +5,7 @@ in the states that it visits, by exact geometry and by MuJoCo C.
 """
 
 from concurrent import futures
+import functools
 
 from absl.testing import absltest
 from absl.testing import parameterized
@@ -19,12 +20,14 @@ from mujoco_playground._src import registry
 import numpy as np
 
 if mjxn.NABLA_INSTALLED:
+  from mujoco.mjx.nabla import forward as nabla_forward
   from mujoco.mjx.nabla import test_util
 
 _ENVS = locomotion.ALL_ENVS + manipulation.ALL_ENVS
 
 
 _BOX = mujoco.mjtGeom.mjGEOM_BOX
+_CONTACT_SENSOR = mujoco.mjtSensor.mjSENS_CONTACT
 # Boxes meet through MuJoCo's convex search and clipping: faces within 5 degrees
 # count as parallel, and 32 bits miss a few of the shallowest contacts.
 _BOX_LIMITS = {
@@ -100,6 +103,8 @@ class NablaTest(parameterized.TestCase):
         boxes = all(g < 0 or ref.me.geom_type[g] == _BOX for g in geoms)
         for name, x in e.items():
           limit = _BOX_LIMITS[name] if boxes else 5e-5
+          if width and name == "normal":  # (the search ends within a degree)
+            limit = max(limit, 5e-4)
           self.assertLess(x, limit, f"{w} {geoms} {name}")
 
   def _map(self, fn, n):
@@ -108,7 +113,7 @@ class NablaTest(parameterized.TestCase):
 
   @parameterized.named_parameters((name, name) for name in _ENVS)
   def test_physics(self, env_name: str) -> None:
-    """Contacts, precontact rows, one step and its gradient, state by state."""
+    """Contacts, precontact rows, one step, its sensors and their gradients."""
     env = registry.load(env_name, config_overrides={"impl": "nabla"})
     ref = test_util.ModelReference(env.mj_model, env.mjx_model)
     dx = _states(env)
@@ -126,28 +131,43 @@ class NablaTest(parameterized.TestCase):
     scale = np.abs(want - dx.qvel).max(axis=1, keepdims=True) + 0.2
     self.assertLess((np.abs(new - want) / scale).max(), 1e-3)
 
-    # the gradient is the finite differences of C's step on the environment's
-    # model, where that has the same contacts, none of them only by rounding
-    def same_step(w):
+    # where the environment's model has the same contacts, none of them only by
+    # rounding, the sensors and the gradients of both are those of its C step
+    def c_step(w):
       d = ref.model_data(dx, w)
       mujoco.mj_step(ref.m, d)
       at_margin = np.abs(d.contact.dist - d.contact.includemargin) < 1e-6
       error = np.abs(new[w] - d.qvel) / scale[w]
-      return error.max() < 1e-4 and not at_margin.any()
+      return error.max() < 1e-4 and not at_margin.any(), d.sensordata
 
-    same = np.flatnonzero(self._map(same_step, n))
+    same, sensors = zip(*self._map(c_step, n))
+    same, sensors = np.flatnonzero(same), np.array(sensors)
     self.assertGreater(len(same), 8)
+    one_step = functools.partial(nabla_forward.step, ref.mx)
+    got = np.array(jax.jit(jax.vmap(one_step))(dx).sensordata)
+    # (how many points a touching face has differs: C lists at most four)
+    found = np.repeat(ref.m.sensor_type == _CONTACT_SENSOR, ref.m.sensor_dim)
+    got[:, found], sensors[:, found] = got[:, found] > 0, sensors[:, found] > 0
+    size = np.maximum(np.abs(sensors).max(axis=0, initial=1), 1)
+    error = np.abs(got - sensors)[same] / size
+    self.assertLess(error.max(initial=0), 5e-3)
+
     rng = np.random.default_rng(0)
     wq, wv = rng.normal(size=ref.m.nq), rng.normal(size=ref.m.nv)
-    grad = ref.vjp(dx, *(jp.asarray(x, jp.float32) for x in (wq, wv)))
+    ws = rng.normal(size=ref.m.nsensordata) / size * ~found
     same = same[:: max(1, len(same) // 16)]
-    errors = lambda i: test_util.gradient_errors(
-        ref.m, ref.model_data(dx, same[i]), wq, wv, grad[same[i]]
-    )
-    error, spread = np.moveaxis(self._map(errors, len(same)), 1, 0)
-    judged = spread < 1e-3
-    self.assertGreater(judged.mean(), 0.8)
-    self.assertLess(np.where(judged, error, 0).max(), 1e-2)
+    for weights in ((wq, wv, 0 * ws), (0 * wq, 0 * wv, ws)):
+      if not np.any(np.concatenate(weights)):
+        continue
+      grad = ref.vjp(dx, *(jp.asarray(x, jp.float32) for x in weights))
+      errors = lambda i: test_util.gradient_errors(
+          ref.m, ref.model_data(dx, same[i]), *weights[:2], grad[same[i]],  # pylint: disable=cell-var-from-loop
+          weights[2],  # pylint: disable=cell-var-from-loop
+      )
+      error, spread = np.moveaxis(self._map(errors, len(same)), 1, 0)
+      judged = spread < 1e-3
+      self.assertGreater(judged.mean(), 0.8)
+      self.assertLess(np.where(judged, error, 0).max(), 1e-2)
 
 
 if __name__ == "__main__":

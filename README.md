@@ -159,8 +159,8 @@ To run the locomotion and manipulation environments on
 [NablaEngine](https://github.com/derekpf/NablaEngine_st) (`extern/NablaEngine_st`),
 a CUDA physics engine with an analytic adjoint, pass `impl="nabla"`
 (`--impl nabla`, or `config_overrides={"impl": "nabla"}`). NablaEngine simulates
-the dynamics; MJX JAX computes every other `Data` field (sensors, contacts,
-kinematics) from the state it reaches, as `mjx.step` leaves them. Notes:
+the dynamics, contacts included; MJX JAX computes the other `Data` fields
+(kinematics, sensors) from them, as `mjx.step` leaves them. Notes:
 
 - Each model is compiled into a CUDA library on first use (about 5 s to 2 min,
   then cached in `~/.cache/nablaengine`). This needs a CUDA 12 toolkit whose
@@ -168,6 +168,10 @@ kinematics) from the state it reaches, as `mjx.step` leaves them. Notes:
 - It runs on MuJoCo 3.17, the version NablaEngine targets.
 - The gradient is NablaEngine's analytic adjoint, which also differentiates
   contact positions and frames unless `opt.contact_stop_grad` is set.
+- `Data` holds the engine's contacts and their forces (`mjx._src.support`'s
+  `contact_force`), but no constraint rows (`nefc` is 0). Of the contacts only
+  what sensors read has a gradient, that of the hard step. Sensors of contact
+  forces need the pyramidal cone and `condim` 3 at most.
 - `opt.*_softness`, `opt.precontact_solimp` and `opt.collision_grad_clip_wrt_med`
   change only the gradient, which linearizes the softened rows at the hard
   forward solution. Their first use compiles another library. The softnesses and
@@ -192,7 +196,7 @@ gradients by MuJoCo C in float64:
 D=extern/diff-mjx/mjx/mujoco/mjx/nabla
 python $D/contact_test.py   # every pair of shapes, and terrain, in random poses
 python $D/forward_test.py   # MJX: transformations, options, refusals
-python -m mujoco_playground._src.nabla_test  # every environment (about 20 min)
+python -m mujoco_playground._src.nabla_test  # every environment (about 30 min)
 python scripts/nabla_mutants.py  # puts past errors back: each must fail a test
 ```
 
