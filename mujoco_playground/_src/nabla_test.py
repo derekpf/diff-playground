@@ -28,6 +28,7 @@ _ENVS = locomotion.ALL_ENVS + manipulation.ALL_ENVS
 
 _BOX = mujoco.mjtGeom.mjGEOM_BOX
 _CONTACT_SENSOR = mujoco.mjtSensor.mjSENS_CONTACT
+_FOUND = 1 << int(mujoco.mjtConDataField.mjCONDATA_FOUND)
 # Boxes meet through MuJoCo's convex search and clipping: faces within 5 degrees
 # count as parallel, and 32 bits miss a few of the shallowest contacts.
 _BOX_LIMITS = {
@@ -146,7 +147,9 @@ class NablaTest(parameterized.TestCase):
     one_step = functools.partial(nabla_forward.step, ref.mx)
     got = np.array(jax.jit(jax.vmap(one_step))(dx).sensordata)
     # (how many points a touching face has differs: C lists at most four)
-    found = np.repeat(ref.m.sensor_type == _CONTACT_SENSOR, ref.m.sensor_dim)
+    found = ref.m.sensor_type == _CONTACT_SENSOR
+    found &= ref.m.sensor_intprm[:, 0] == _FOUND
+    found = np.repeat(found, ref.m.sensor_dim)
     got[:, found], sensors[:, found] = got[:, found] > 0, sensors[:, found] > 0
     size = np.maximum(np.abs(sensors).max(axis=0, initial=1), 1)
     error = np.abs(got - sensors)[same] / size

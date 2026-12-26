@@ -190,7 +190,7 @@ def step(
     action: jax.Array,
     n_substeps: int = 1,
 ) -> mjx.Data:
-  if model.impl == mjx.Impl.NABLA:
+  if model.impl == mjx.Impl.NABLA and n_substeps:
     # NablaEngine takes the control step's substeps in one call.
     return mjx_nabla.step(model, data.replace(ctrl=action), n_substeps)
 

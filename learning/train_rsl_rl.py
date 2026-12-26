@@ -43,6 +43,7 @@ except ImportError:
 xla_flags = os.environ.get("XLA_FLAGS", "")
 xla_flags += " --xla_gpu_triton_gemm_any=True"
 os.environ["XLA_FLAGS"] = xla_flags
+os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
 os.environ["MUJOCO_GL"] = "egl"
 
 # Suppress logs if you want
@@ -167,6 +168,9 @@ def main(argv):
 
   # Domain randomization
   randomizer = registry.get_domain_randomizer(_ENV_NAME.value)
+  if randomizer is not None and _IMPL.value == "nabla":
+    print("No domain randomization: impl='nabla' takes one model for all envs.")
+    randomizer = None
 
   # We'll store environment states during rendering
   render_trajectory = []
