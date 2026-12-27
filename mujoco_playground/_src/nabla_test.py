@@ -71,7 +71,8 @@ class NablaTest(parameterized.TestCase):
 
   @parameterized.named_parameters((name, name) for name in _ENVS)
   def test_env(self, env_name: str) -> None:
-    """Batched reset and steps, and the reward's gradient through them."""
+    """Batched reset and steps, and the gradient through them, of the reward and
+    (as a reward clipped at 0 has none) the velocities."""
     env = registry.load(env_name, config_overrides={"impl": "nabla"})
     self.assertEqual(env.mjx_model.impl, mjx.Impl.NABLA)
     keys = jax.random.split(jax.random.PRNGKey(0), 4)
@@ -84,7 +85,7 @@ class NablaTest(parameterized.TestCase):
       s = state
       for a in actions:
         s = jax.vmap(env.step)(s, a)
-      return s.reward.sum(), s
+      return s.reward.sum() + s.data.qvel.sum(), s
 
     grad, final = jax.jit(jax.grad(rollout, has_aux=True))(actions)
     obs_shape = jax.tree_util.tree_map(lambda x: x.shape[1:], final.obs)

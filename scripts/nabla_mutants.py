@@ -164,6 +164,12 @@ MUTANTS: dict[str, Mutant] = {
         "not bodies",
         _bridge("mocap_forms"),
     ),
+    "mocap-side-site-at-the-origin": Mutant(
+        _BRIDGE + "io.py",
+        "*side[side >= 0].astype(int)]",
+        "]",
+        _bridge("mocap_forms"),
+    ),
     "contact-sensors-at-no-stage": Mutant(
         _SENSOR,
         "  stage_acc |= m.sensor_type == SensorType.CONTACT\n",
