@@ -2,6 +2,9 @@
 
 test_env runs each environment and its gradient; test_physics judges the engine
 in the states that it visits, by exact geometry and by MuJoCo C.
+
+JAX keeps some memory of all that it compiles, about 1 GB per test: run them in
+parts. With TEST_TOTAL_SHARDS=8 a run takes the part TEST_SHARD_INDEX (0 to 7).
 """
 
 from concurrent import futures

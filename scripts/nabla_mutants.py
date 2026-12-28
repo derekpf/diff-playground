@@ -158,6 +158,12 @@ MUTANTS: dict[str, Mutant] = {
         "for p in ()",
         _bridge("changed_model"),
     ),
+    "contact-dimension-ignored": Mutant(
+        "mjx/_src/support.py",
+        "force = jp.where(d._impl.contact.dim[:, None] == dim, force, 0)",
+        "pass",
+        _bridge("model_forms"),
+    ),
     "mocap-tendon-at-the-origin": Mutant(
         _BRIDGE + "io.py",
         "any(_mocap_id(m, b) >= 0 for b in bodies)",
@@ -169,6 +175,30 @@ MUTANTS: dict[str, Mutant] = {
         "*side[side >= 0].astype(int)]",
         "]",
         _bridge("mocap_forms"),
+    ),
+    "terrain-element-in-softened-adjoint": Mutant(
+        _ENGINE + "forest_engine/soft_adjoint.py",
+        '.replace("@PAIR@", adjoint.contact_pair_lines(unit))',
+        '.replace("@PAIR@", "const int pair = e & 0xFFFFu, slot = e >> 16;")',
+        _bridge("two_heightfields_gradient_options"),
+    ),
+    "torque-of-condim-4-unknown": Mutant(
+        _BRIDGE + "forward.py",
+        "table.get('torsion', jp.zeros_like(dist))",
+        "jp.where(contact.dim > 3, jp.nan, 0)",
+        _bridge("condim4_bodies"),
+    ),
+    "wrench-ids-of-64-bits": Mutant(
+        _BRIDGE + "io.py",
+        "np.array(sorted(wrenches), np.int32)",
+        "np.array(sorted(wrenches), int)",
+        _bridge("scan_x64"),
+    ),
+    "geom-ids-of-64-bits": Mutant(
+        _BRIDGE + "io.py",
+        "slots(contact.geom, -1).astype(jp.int32)",
+        "slots(contact.geom, -1)",
+        _bridge("scan_x64"),
     ),
     "contact-sensors-at-no-stage": Mutant(
         _SENSOR,
@@ -209,6 +239,18 @@ MUTANTS: dict[str, Mutant] = {
         "slides = false;",
         _bridge("heightfield_grad"),
         past=False,
+    ),
+    "contact-dimension-always-3": Mutant(
+        _BRIDGE + "io.py",
+        "      dim=_row(me.pair_dim[pairs]),\n",
+        "      dim=_row(0 * me.pair_dim[pairs] + 3),\n",
+        _bridge("model_forms"),
+    ),
+    "make-data-inside-jit": Mutant(
+        _BRIDGE + "io.py",
+        "jp.asarray(x)[order]",
+        "x[order]",
+        _bridge("make_data"),
     ),
     "one-contact-of-parallel-capsules": Mutant(
         _ENGINE + "forest_engine/step.py",
