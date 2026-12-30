@@ -1,7 +1,9 @@
 """Tests for the locomotion and manipulation environments on impl="nabla".
 
 test_env runs each environment and its gradient; test_physics judges the engine
-in the states that it visits, by exact geometry and by MuJoCo C.
+in the states that it visits, by exact geometry and by MuJoCo C. test_saltation
+judges the shortcuts of the contacts' timing terms there: that the terms are
+right is what NablaEngine's scripts/forest/saltation_check.py tests.
 
 JAX keeps some memory of all that it compiles, about 1 GB per test: run them in
 parts. With TEST_TOTAL_SHARDS=8 a run takes the part TEST_SHARD_INDEX (0 to 7).
@@ -9,6 +11,7 @@ parts. With TEST_TOTAL_SHARDS=8 a run takes the part TEST_SHARD_INDEX (0 to 7).
 
 from concurrent import futures
 import functools
+from unittest import mock
 
 from absl.testing import absltest
 from absl.testing import parameterized
@@ -27,6 +30,9 @@ import numpy as np
 if mjxn.NABLA_INSTALLED:
   from mujoco.mjx.nabla import forward as nabla_forward
   from mujoco.mjx.nabla import test_util
+  from nablaengine import jax_ffi
+  from nablaengine import soft_adjoint
+  from nablaengine.forest_engine import saltation
 
 _ENVS = locomotion.ALL_ENVS + manipulation.ALL_ENVS
 
@@ -40,6 +46,7 @@ _BOX_LIMITS = {
     "missing": 3e-4, "dist": 2e-3, "normal": 5e-3, "point": 2e-3, "extra": 0.5
 }
 _PRECONTACT_SOLIMP = (0.9, 0.95, 0.02, 0.5, 2.0)
+_SOFTNESS = ("stickslip", "liftoff", "limit", "frictionloss")
 
 
 def _states(env, worlds=16, steps=(0, 8, 40)):
@@ -99,8 +106,8 @@ class NablaTest(parameterized.TestCase):
     self.assertTrue((jp.abs(grad).max(axis=(0, 2)) > 0).all())  # each world
 
   def test_training(self) -> None:
-    """The training wrappers in a scan, which the softened options change only
-    the gradient of; a control step's substeps are C's."""
+    """The training wrappers in a scan, of which the softened options and the
+    timing terms change only the gradient; a control step's substeps are C's."""
     env = registry.load(
         "Go1JoystickFlatTerrain", config_overrides={"impl": "nabla"}
     )
@@ -109,14 +116,14 @@ class NablaTest(parameterized.TestCase):
     actions = 0.3 * jax.random.normal(
         jax.random.PRNGKey(1), (4, 8, env.action_size)
     )
-    softness = ("stickslip", "liftoff", "limit", "frictionloss")
     softened = model.opt.replace(
-        **{f"{name}_softness": 0.05 for name in softness},
+        **{f"{name}_softness": 0.05 for name in _SOFTNESS},
         precontact_solimp=jp.array(_PRECONTACT_SOLIMP),
         collision_grad_clip_wrt_med=5.0,
     )
+    timed = softened.replace(saltation_eps=1e-2)
     qpos, grads = [], []
-    for opt in (model.opt, softened):
+    for opt in (model.opt, softened, timed):
       env._mjx_model = model.replace(opt=opt)  # pylint: disable=protected-access
       wrapped = wrapper.wrap_for_brax_training(env, episode_length=3)
       state = jax.jit(wrapped.reset)(keys)
@@ -133,8 +140,9 @@ class NablaTest(parameterized.TestCase):
       self.assertTrue(jp.isfinite(grad).all())
       qpos.append(q)
       grads.append(grad)
-    np.testing.assert_array_equal(*qpos)
-    self.assertGreater(jp.abs(grads[0] - grads[1]).max(), 0)
+    for i in (1, 2):
+      np.testing.assert_array_equal(qpos[i], qpos[0])
+      self.assertGreater(jp.abs(grads[i] - grads[i - 1]).max(), 0)
 
     d = mujoco.MjData(m)
     data = jax.tree.map(lambda x: x[0], state.data)
@@ -237,6 +245,80 @@ class NablaTest(parameterized.TestCase):
       judged = spread < 1e-3
       self.assertGreater(judged.mean(), 0.8)
       self.assertLess(np.where(judged, error, 0).max(), 1e-2)
+
+  @parameterized.parameters(
+      "Go1JoystickFlatTerrain",
+      "G1JoystickFlatTerrain",  # (more than 32 dofs)
+      "LeapCubeReorient",  # (boxes)
+      "AlohaHandOver",  # (equality rows: full solves only)
+      "Go1JoystickRoughTerrain",  # (heightfields)
+      "G1JoystickRoughTerrain",
+  )
+  def test_saltation(self, env_name: str) -> None:
+    """The timing terms over a control step: their small systems give what full
+    solves do, and a large saltation_eps leaves the gradient without them, also
+    with the faces that the backward passes hand on, softened and precontact
+    rows."""
+    env = registry.load(env_name, config_overrides={"impl": "nabla"})
+    ref = test_util.ModelReference(env.mj_model, env.mjx_model)
+    qpos, qvel, ctrl, com = (
+        jp.asarray(x, jp.float32) for x in ref.inputs(_states(env, worlds=64))
+    )
+    one = jp.ones(len(qpos))
+    ref.select()
+    tape = jax_ffi.forward(
+        qpos, qvel, jp.zeros_like(qvel), ctrl, one, com,
+        iterations=test_util.ITERATIONS, substeps=env.n_substeps, tape=True,
+    )[4]
+    rng = np.random.default_rng(0)
+    wq, wv = (
+        jp.asarray(rng.normal(size=x.shape), jp.float32) for x in (qpos, qvel)
+    )
+
+    @functools.lru_cache
+    def adjoint(rows=saltation.SMALL_ROWS, **options):
+      with mock.patch.object(saltation, "SMALL_ROWS", rows):
+        return soft_adjoint.SoftAdjoint(
+            ref.model, **options, **ref.build, **ref.cull
+        )
+
+    def gradient(eps, solimp=None, softness=0.0, **options):
+      soft = soft_adjoint.softening(
+          **dict.fromkeys(_SOFTNESS, softness), precontact_solimp=solimp
+      )
+      timed = {}
+      if eps:
+        timed = dict(
+            ctrl=ctrl, iterations=test_util.ITERATIONS, saltation_eps=eps
+        )
+      adj = adjoint(saltation=eps > 0, precontact=solimp is not None, **options)
+      grad = adj.backward(
+          tape, one, com, wq, wv, soft, substeps=env.n_substeps,
+          soft_grad=False, contact_stop_grad=True, **timed,
+      )
+      grad = np.concatenate([np.asarray(x, float) for x in grad[:3]], axis=1)
+      self.assertTrue(np.isfinite(grad).all())
+      return grad
+
+    def error(got, want):
+      size = np.linalg.norm(want, axis=1)
+      return np.linalg.norm(got - want, axis=1) / size
+
+    hard, timed = gradient(0), gradient(1e-2)
+    self.assertGreater((error(timed, hard) > 0.1).mean(), 0.1)
+    self.assertLess(error(timed, gradient(1e-2, rows=0)).max(), 1e-2)
+    self.assertLess(error(gradient(1e20), hard).max(), 1e-3)
+    if ref.build["terrain"] is not None:  # (it takes no precontact rows)
+      return
+    # (rows up to 0 m apart: none, but the pass that finds them runs)
+    soft = gradient(0, softness=0.02)
+    no_rows = np.float32([0, 0.02, 0, 0.1, 10])
+    got = gradient(1e20, no_rows, softness=0.02)
+    self.assertLess(error(got, soft).max(), 1e-3)
+    wide = np.float32([0, 0.02, 1, 0.1, 10])
+    got = gradient(1e-2, wide, softness=0.02)
+    want = gradient(1e-2, wide, softness=0.02, rows=0)
+    self.assertLess(error(got, want).max(), 1e-2)
 
 
 if __name__ == "__main__":

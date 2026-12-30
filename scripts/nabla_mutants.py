@@ -23,6 +23,7 @@ import mujoco
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "extern/NablaEngine_st/src/nablaengine"
+SCRIPTS = ROOT / "extern/NablaEngine_st/scripts"
 MJX = ROOT / "extern/diff-mjx/mjx/mujoco/mjx"
 
 
@@ -35,7 +36,8 @@ class Mutant:
     old: the text to replace, all its occurrences
     new: its replacement
     tests: arguments of the test run: a test file under mjx/nabla or the
-      playground's, then the names of its tests
+      playground's, then the names of its tests; or a check under
+      NablaEngine's scripts, then its arguments
     past: whether it was once in the sources (else it is made up)
   """
 
@@ -59,6 +61,10 @@ def _task(name: str) -> tuple[str, ...]:
 
 def _bridge(*names: str) -> tuple[str, ...]:
   return ("forward_test.py", *(f"NablaTest.test_{n}" for n in names))
+
+
+def _saltation(part: str) -> tuple[str, ...]:
+  return ("forest/saltation_check.py", part)
 
 
 MUTANTS: dict[str, Mutant] = {
@@ -218,6 +224,25 @@ MUTANTS: dict[str, Mutant] = {
 """,
         _bridge("contact_sensors"),
     ),
+    "side-of-a-face-from-the-events-search": Mutant(
+        _ENGINE + "forest_engine/soft_adjoint.py",
+        "rec.c[k] = t[2 + k];",
+        "rec.c[k] = 0.f;",
+        _saltation("shortcuts"),
+    ),
+    "timing-on-another-heightfield": Mutant(
+        _ENGINE + "forest_engine/saltation.py",
+        "return (int)(e >> 16 | ((__float_as_uint(rec[OFF_TELEM + (c >> 1)])"
+        " >> 16 * (c & 1)) & 0xFFFFu) << 8);",
+        "return (int)(e >> 16);",
+        _saltation("terrain"),
+    ),
+    "contacts-lost-on-large-boxes": Mutant(
+        _ENGINE + "ccd.py",
+        "(xnorm < 1e-4f || xnorm * xnorm < 1e-6f * reach2)",
+        "xnorm < 1e-4f",
+        ("collision/found_check.py",),
+    ),
     # Made up: a term dropped, a sign, a bound.
     "damping-gradient-dropped": Mutant(
         _ENGINE + "forest_engine/adjoint.py",
@@ -328,6 +353,51 @@ MUTANTS: dict[str, Mutant] = {
         "_LOCK = contextlib.nullcontext()",
         _bridge("threads"),
     ),
+    "timing-of-openings-dropped": Mutant(
+        _ENGINE + "forest_engine/saltation.py",
+        "  return v1 > 0.f && g1 >= 0.f;\n",
+        "  return false;\n",
+        _saltation("round"),
+        past=False,
+    ),
+    "timing-of-box-openings-dropped": Mutant(
+        _ENGINE + "forest_engine/saltation.py",
+        "if (d < 0.f) { on = salt_on(d, v, curv, h, &t0, &r0); "
+        "off = salt_off(d, v, curv, curv + acc, h, &t1, &r1); }",
+        "if (d < 0.f) on = salt_on(d, v, curv, h, &t0, &r0);",
+        _saltation("convex"),
+        past=False,
+    ),
+    "timing-of-turning-bodies-dropped": Mutant(
+        _ENGINE + "forest_engine/saltation.py",
+        "s.fb[b][k] += f[6 * g + k]; s.tb[b][k] += f[6 * g + 3 + k];",
+        "s.fb[b][k] += f[6 * g + k];",
+        _saltation("convex"),
+        past=False,
+    ),
+    "timing-of-events-one-by-one": Mutant(
+        _ENGINE + "forest_engine/saltation.py",
+        "    if (UNIFORM(j == e || (cj & 1) != off || dt < 0.f"
+        " || (dt == 0.f && j > e))) continue;\n    for (int R = lane; R < nrow",
+        "    continue;\n    for (int R = lane; R < nrow",
+        _saltation("shortcuts"),
+        past=False,
+    ),
+    "timing-of-full-solves-reversed": Mutant(
+        _ENGINE + "forest_engine/saltation.py",
+        "gain * (o.on_a[i] - s.tmp[i])",
+        "gain * (s.tmp[i] - o.on_a[i])",
+        _saltation("coupled"),
+        past=False,
+    ),
+    "timing-of-grazing-gaps-unbounded": Mutant(
+        _ENGINE + "forest_engine/saltation.py",
+        "warp_sum(ja));\n  const float v = fabsf(ev[9]), "
+        "bound = 0.5f * (v + sqrtf(v * v + 2.f * fabsf(acc) * eps));",
+        "warp_sum(ja));\n  const float v = fabsf(ev[9]), bound = v;",
+        ("nabla_test.py", "NablaTest.test_saltation0"),
+        past=False,
+    ),
     "constraint-force-sign": Mutant(
         _BRIDGE + "forward.py",
         "support.mul_m(m, d, d.qacc) - d.qfrc_smooth",
@@ -339,7 +409,8 @@ MUTANTS: dict[str, Mutant] = {
 
 
 def overlay(directory: pathlib.Path) -> pathlib.Path:
-  """Fills directory, for PYTHONPATH, with copies of the two source trees."""
+  """Fills directory, for PYTHONPATH, with copies of the two source trees and
+  of the engine's checks."""
   skip = shutil.ignore_patterns("__pycache__")
   shutil.copytree(ENGINE, directory / "nablaengine", ignore=skip)
   installed = pathlib.Path(mujoco.__file__).parent
@@ -348,12 +419,16 @@ def overlay(directory: pathlib.Path) -> pathlib.Path:
     if entry.name not in ("mjx", "__pycache__"):
       (directory / "mujoco" / entry.name).symlink_to(entry)
   shutil.copytree(MJX, directory / "mujoco/mjx", ignore=skip)
+  # (the checks import the engine next to them first: here there is none)
+  shutil.copytree(SCRIPTS, directory / "scripts", ignore=skip)
   return directory
 
 
 def command(directory: pathlib.Path, tests: tuple[str, ...]) -> list[str]:
   if tests[0] == "nabla_test.py":
     return [sys.executable, "-m", "mujoco_playground._src.nabla_test", *tests[1:]]
+  if "/" in tests[0]:
+    return [sys.executable, str(directory / "scripts" / tests[0]), *tests[1:]]
   file = directory / "mujoco/mjx/nabla" / tests[0]
   return [sys.executable, str(file), *tests[1:]]
 
@@ -387,7 +462,8 @@ def check(name: str, out: pathlib.Path) -> bool:
     caught = run(directory, mutant.tests, log) != 0
   text = log.read_text(encoding="utf-8")
   # (a test that ran and failed, not one that could not start)
-  ran = "\nFAILED (" in text or "\nOK" in text
+  ends = ("\nFAILED (", "\nOK", "  FAIL\n" if caught else "  ok\n")
+  ran = any(end in text for end in ends)
   verdict = "caught" if caught and ran else "MISSED" if ran else "DID NOT RUN"
   print(f"{verdict:12s}{name} ({time.time() - start:.0f} s)", flush=True)
   return caught and ran
